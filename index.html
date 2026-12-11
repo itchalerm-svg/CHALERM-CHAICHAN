@@ -19,7 +19,6 @@
   <!-- Resource Optimization Hints -->
   <link rel="preconnect" href="https://script.google.com" crossorigin>
   <link rel="dns-prefetch" href="https://script.google.com">
-  <link rel="preload" as="document" href="https://script.google.com/macros/s/AKfycbw-5P6tph5_vIF0ygdJgbWpGXpgNHxZsYkVoGwi2uK4LHzR-MnnQZ7JMykELleviwNlyQ/exec">
 
   <style>
     :root {
@@ -34,7 +33,7 @@
       --text-muted: #64748B;
     }
 
-    * {
+    *, *::before, *::after {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
     }
@@ -68,7 +67,6 @@
       -webkit-overflow-scrolling: touch;
     }
 
-    /* หน้าจอโหลดธีม CHALERM CHAICHAN Announcements */
     #loading-screen {
       position: fixed;
       inset: 0;
@@ -207,7 +205,7 @@
   <div class="app-container">
     <iframe
       id="appFrame"
-      src="https://script.google.com/macros/s/AKfycbw-5P6tph5_vIF0ygdJgbWpGXpgNHxZsYkVoGwi2uK4LHzR-MnnQZ7JMykELleviwNlyQ/exec"
+      src="about:blank"
       allow="geolocation; camera; microphone"
       scrolling="yes"
       onload="hideLoader()">
@@ -215,7 +213,78 @@
   </div>
 
   <script>
+    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbw-5P6tph5_vIF0ygdJgbWpGXpgNHxZsYkVoGwi2uK4LHzR-MnnQZ7JMykELleviwNlyQ/exec';
     let isLoaded = false;
+
+    function extractUserInfo(raw) {
+      if (!raw || typeof raw !== 'object') return {};
+      const nested = raw.user || raw.employee || raw.profile || raw.data || {};
+      const src = (nested && typeof nested === 'object' && Object.keys(nested).length > 0)
+        ? { ...raw, ...nested }
+        : raw;
+
+      const firstName = String(src.firstName || src.fname || src.first_name || '').trim();
+      const lastName = String(src.lastName || src.lname || src.last_name || '').trim();
+      const full = `${firstName} ${lastName}`.trim();
+
+      return {
+        empId: String(src.empId || src.employeeId || src.employee_id || src.emp_id || src.id || src.code || '').trim(),
+        dept: String(src.dept || src.department || src.deptName || src.departmentName || src.division || '').trim(),
+        empName: String(src.empName || src.fullName || src.full_name || src.name || src.employeeName || full || '').trim(),
+        role: String(src.role || src.position || '').trim()
+      };
+    }
+
+    function collectUserParams() {
+      const keys = ['ccc_user', 'currentUser', 'loggedInUser', 'authUser', 'user', 'employee', 'employeeData'];
+      let info = { empId: '', dept: '', empName: '', role: '' };
+
+      for (const store of [sessionStorage, localStorage]) {
+        for (const key of keys) {
+          try {
+            const raw = store.getItem(key);
+            if (!raw) continue;
+            const ext = extractUserInfo(JSON.parse(raw));
+            info = {
+              empId: info.empId || ext.empId,
+              dept: info.dept || ext.dept,
+              empName: info.empName || ext.empName,
+              role: info.role || ext.role
+            };
+          } catch (e) {}
+        }
+
+        info = {
+          empId: info.empId || String(store.getItem('employeeId') || store.getItem('empId') || store.getItem('emp_id') || '').trim(),
+          dept: info.dept || String(store.getItem('department') || store.getItem('dept') || '').trim(),
+          empName: info.empName || String(store.getItem('empName') || store.getItem('fullName') || store.getItem('userName') || '').trim(),
+          role: info.role || String(store.getItem('role') || '').trim()
+        };
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      return {
+        empId: String(params.get('empId') || params.get('employeeId') || params.get('emp_id') || '').trim() || info.empId,
+        dept: String(params.get('dept') || params.get('department') || '').trim() || info.dept,
+        empName: String(params.get('empName') || params.get('name') || params.get('fullName') || '').trim() || info.empName,
+        role: String(params.get('role') || '').trim() || info.role
+      };
+    }
+
+    function buildGasUrl(userInfo) {
+      const url = new URL(GAS_WEB_APP_URL);
+      if (userInfo.empId) url.searchParams.set('empId', userInfo.empId);
+      if (userInfo.dept) url.searchParams.set('dept', userInfo.dept);
+      if (userInfo.empName) url.searchParams.set('empName', userInfo.empName);
+      if (userInfo.role) url.searchParams.set('role', userInfo.role);
+      return url.toString();
+    }
+
+    (function initFrameSrc() {
+      const frame = document.getElementById('appFrame');
+      const userInfo = collectUserParams();
+      frame.src = buildGasUrl(userInfo);
+    })();
 
     function hideLoader() {
       if (isLoaded) return;
@@ -232,15 +301,22 @@
       }, 450);
     }
 
-    // Safety Fallback หากโหลดช้าให้แสดงหน้าเว็บภายใน 3.5 วินาที
     setTimeout(hideLoader, 3500);
 
-    // ปรับความสูง iframe อัตโนมัติเมื่อมีการส่งข้อความจากด้านใน
+    // รับข้อความจาก iframe (ปรับความสูง) หรือรับข้อมูลผู้ใช้จากหน้าแม่ผ่าน postMessage
     window.addEventListener('message', function(e) {
-      if (e.data && e.data.frameHeight) {
-        const frame = document.getElementById('appFrame');
-        if (frame) {
-          frame.style.height = e.data.frameHeight + 'px';
+      const frame = document.getElementById('appFrame');
+      if (!e.data || !frame) return;
+
+      if (e.data.frameHeight) {
+        frame.style.height = e.data.frameHeight + 'px';
+      }
+
+      const incoming = extractUserInfo(e.data.user || e.data);
+      if (incoming.empId || incoming.dept || incoming.empName) {
+        const nextUrl = buildGasUrl(incoming);
+        if (frame.src !== nextUrl) {
+          frame.src = nextUrl;
         }
       }
     }, false);
